@@ -1,9 +1,9 @@
 # STATE — known-good checkpoint
 
-**Date:** 2026-11-22
-**Tag:** `checkpoint-42v-torque`
+**Date:** 2026-11-30
+**Tag:** `checkpoint-dr2-ffb` (FFB), fuse/E-stop and pedals after it
 **Board:** MM32SPIN05PF, master, `drivemode=10` (FOC + torque), node 0
-**Power:** 42 V 9 A PSU (switched from the 20 V lab supply this day)
+**Power:** 42 V 9 A PSU with 5 A fuse and NC E-stop (acceptance test passed)
 
 ## What works
 
@@ -16,14 +16,19 @@
 - [x] Bench FFB effects: const / sine / spring, no jolts
 - [x] AC/ACC shared memory (`Local\acpmf_physics`) -> torque, dry-run verified
 - [x] 42 V power-up: `vbus` 41.98, `vbatgain` linear, no ADC saturation
+- [x] Wheel position to the game as a vJoy axis (X)
+- [x] DR2 (Colin McRae Dirt Rally 2) FFB path: DirectInput via vJoy → torque
+- [x] Fuse + E-stop installed; acceptance test: mushroom cuts torque, script says
+      `lost the board`
+- [x] Pedals: two pots on ESP32 GPIO4/GPIO5 → vJoy Y/Z, interleaved frames
+- [x] Bridge serves both ESP32 USB sockets (native CDC and CH343/UART0)
 
 ## What is not done
 
-- [x] Wheel position to the game as an axis (vJoy X) — done
-- [x] DR2 (Colin McRae Dirt Rally 2) FFB path: DirectInput via vJoy → torque
 - [ ] Calibrations: `hallang1..6`, `motorr`, `phasel`, `sinekv` still default
 - [ ] Mechanics: frame, column, bearings, mechanical lock
-- [ ] Fuse + E-stop installed (spec in `BRINGUP.md` section 6)
+- [ ] Pedal calibration in DR2 and final invert/axis choice
+- [ ] Torque ladder above 0.4 Nm (0.6 → 0.8 → 1.0)
 - [ ] `lost the board` link drops at 0.4 Nm — see `AGENT_CONTEXT.md` §9
 
 ## FFB path (DR2, proven on the Arduino prototype)
@@ -40,12 +45,15 @@ So the whole FFB path is: `game -> vJoy -> pyvjoy callback -> magnitude ->
 torque`. `scripts/vjoy_ffb.py` does that plus the axis:
 
 ```
-pos_estimate -> vJoy axis -> game
+pos_estimate -> vJoy X -> game
+pedal ADC    -> vJoy Y/Z -> game
 game FFB     -> magnitude -> torque -> MM32
 ```
 
-Start with `--max-torque 0.3`; `--dry-run` prints the magnitude without arming.
-Effects are zeroed on stop/reset/block-free, not left at the last value.
+Start with `--max-torque 0.3`; `--dry-run` prints the magnitude and pedal values
+without arming. Effects are zeroed on stop/reset/block-free, not left at the last
+value. Pedal frames are `0x5A 0x01 thr_lo thr_hi brk_lo brk_hi xor`, 10 ms,
+sent only between CANSimple replies.
 
 ## Board config (key words)
 

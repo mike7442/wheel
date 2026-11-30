@@ -4,10 +4,12 @@ DIY force-feedback steering wheel built from a hoverboard BLDC hub motor and a
 hoverboard mainboard (MM32SPIN05PF), driven from a PC over an ESP32-S3 USB
 bridge. Torque control, not speed: the wheel is a direct-drive FFB axis.
 
-**Current state: FFB works in Dirt Rally 2.0.** The wheel position goes to the
-game as a vJoy axis, and the game's DirectInput force feedback comes back as
-torque (0.2–0.4 Nm proven on the bench). See [`STATE.md`](STATE.md) for the
-exact working configuration, [`BRINGUP.md`](BRINGUP.md) for the bring-up ladder
+**Current state: FFB works in Dirt Rally 2.0, pedals on vJoy Y/Z.** The wheel
+position goes to the game as vJoy X, two potentiometers on the ESP32 provide gas
+and brake on Y/Z, and the game's DirectInput force feedback comes back as torque
+(0.2–0.4 Nm proven on the bench, fuse and E-stop installed). See
+[`STATE.md`](STATE.md) for the exact working configuration,
+[`BRINGUP.md`](BRINGUP.md) for the bring-up ladder
 and journal, and [`AGENT_CONTEXT.md`](AGENT_CONTEXT.md) for the handover notes
 (decisions, pitfalls, open issues).
 
@@ -21,7 +23,8 @@ separate repo, <https://github.com/mike7442/sim-wheel>.
 | Motor | hoverboard hub motor, 15 pole pairs (30 windings), Hall sensors |
 | Controller | hoverboard mainboard, MM32SPIN05PF, FOC + phase current sensing |
 | Power | 42 V 9 A PSU (native 10S voltage); 20 V lab supply for early bring-up |
-| Bridge | ESP32-S3, native USB CDC <-> UART1, 115200, RX GPIO16 / TX GPIO17 |
+| Bridge | ESP32-S3, native USB CDC or CH343/UART0 <-> UART1, 115200, RX GPIO16 / TX GPIO17 |
+| Pedals | two potentiometers on ESP32 GPIO4 (gas) / GPIO5 (brake), 3.3 V |
 | Link | CANSimple over UART, node 0 |
 
 ## Layout
@@ -34,7 +37,7 @@ scripts/            PC tools (Python, no third-party packages)
   ffb_test.py       bench FFB effects: const / sine / spring
   ffb_ac.py         Assetto Corsa / ACC shared memory -> torque
   vjoy_wheel.py     wheel position -> vJoy virtual joystick axis
-  vjoy_ffb.py       position -> vJoy axis, game FFB -> torque
+  vjoy_ffb.py       position -> vJoy X, pedals -> Y/Z, game FFB -> torque
   persist.py        read/write config words, save to flash
   snapshot.py       snapshot/restore the whole config page
 esp32/bridge/       ESP32-S3 USB<->UART bridge (PlatformIO)
@@ -66,8 +69,9 @@ python scripts\snapshot.py --restore config_snapshot.json --flash
 ```
 
 The ESP32 bridge is built and uploaded with PlatformIO from `esp32/bridge`
-(`pio run -t upload`). Opening the COM port resets the ESP32: wait ~2 s
-before the first byte.
+(`pio run -t upload --upload-port COMx`). It serves both ESP32 USB sockets:
+native CDC and the CH343/UART0 converter. Opening the COM port resets the ESP32:
+wait ~2 s before the first byte.
 
 ## Safety
 

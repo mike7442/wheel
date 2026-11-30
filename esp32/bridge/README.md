@@ -11,6 +11,27 @@ framework, native USB CDC (`esp32s3_native_usb`).
 Both PC sockets are bridged to UART1, so it does not matter which one is
 plugged in. Writing to the native CDC port is a no-op when no host is attached.
 
+## Pedals
+
+Two potentiometers, wipers on **GPIO4** (throttle) and **GPIO5** (brake), ends
+to **3V3** and **GND**. The ESP32 reads them 12-bit and sends a 7-byte frame to
+the PC every 10 ms:
+
+```
+0x5A | 0x01 | thr_lo | thr_hi | brk_lo | brk_hi | xor
+```
+
+- `0x5A` is not the CANSimple start byte `0xA5`, so both streams share one wire.
+- The frame goes to the PC only, never to the MM32.
+- It is sent only after the MM32 link has been idle for 2 ms, so it cannot split
+  a CANSimple reply.
+- `scripts/vjoy_ffb.py` parses it and maps 0..4095 to vJoy Y (throttle) and Z
+  (brake), 0..32767.
+
+If the pedal axis sits at maximum when released, add `--invert-throttle` or
+`--invert-brake`. To check without the game, run the script with `--dry-run`:
+it prints the mapped `thr`/`brk` values once a second.
+
 ```powershell
 pio run -t upload --upload-port COM3    # COM3 = the converter socket
 pio run -t upload                        # or let PlatformIO pick

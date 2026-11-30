@@ -5,10 +5,20 @@
     python scripts/vjoy_ffb.py --max-torque 0.3           # first real run
     python scripts/vjoy_ffb.py --max-torque 0.8 --invert-torque
 
-The loop does two things at once:
+    # pedals on vJoy Y/Z, release-to-zero is inverted for the brake:
+    python scripts/vjoy_ffb.py --invert-brake
+    python scripts/vjoy_ffb.py --no-pedals                # wheel only
 
-  pos_estimate -> vJoy axis -> the game sees the wheel turning
+The loop does three things at once:
+
+  pos_estimate -> vJoy X -> the game sees the wheel turning
+  pedal ADC -> vJoy Y/Z -> gas and brake
   game -> DirectInput FFB -> vJoy callback -> torque -> MM32
+
+The ESP32 also reads two pedal potentiometers (GPIO4 throttle, GPIO5 brake) and
+interleaves small frames into the same serial stream; those become two more vJoy
+axes, so gas and brake reach the game without a second device. vJoy device 1
+must have X, Y and Z enabled (vJoyConf); FFB stays enabled on the same device.
 
 This is the same scheme as the Arduino prototype (`Simple_FFB.py`), with the
 hoverboard board replacing the Arduino and FOC torque replacing PWM.
@@ -32,7 +42,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 TOOLS = os.path.join(HERE, "..", "vendor", "ALIFE-MM32", "tools")
 sys.path.insert(0, os.path.abspath(TOOLS))
 
-from cansimple_uart import Bus, AXIS_STATE, CONTROL_MODE, INPUT_MODE  # noqa: E402
+from cansimple_uart import Bus, AXIS_STATE, CONTROL_MODE, INPUT_MODE, CMD, frame, parse  # noqa: E402
 
 try:
     import pyvjoy
@@ -44,9 +54,83 @@ AXIS_MAX = 32767
 AXIS_MID = 16384
 MAG_MAX = 10000.0
 
+PEDAL_START = 0x5A
+PEDAL_TYPE = 0x01
+PEDAL_RAW_MAX = 4095.0
+
 
 def clip(v, lo, hi):
     return lo if v < lo else hi if v > hi else v
+
+
+def pedal_axis(raw, invert):
+    """ESP32 ADC 0..4095 -> vJoy 0..32767."""
+    v = clip(raw / PEDAL_RAW_MAX, 0.0, 1.0)
+    if invert:
+        v = 1.0 - v
+    return int(round(v * AXIS_MAX))
+
+
+class PedalBus(Bus):
+    """Bus that also picks the ESP32 pedal frames out of the same stream.
+
+    The ESP32 interleaves 7-byte frames (0x5A 0x01 thr_lo thr_hi brk_lo brk_hi
+    xor) with the CANSimple replies. `request` is re-implemented only to feed
+    every chunk to the pedal parser before the CANSimple parser sees it; the
+    rest of the behaviour is identical to the vendor version (including the
+    input-buffer reset that throws away stale replies).
+    """
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.pedals = (0, 0)
+        self._pbuf = b""
+        self.pedal_packets = 0
+
+    def _feed(self, chunk):
+        buf = self._pbuf + chunk
+        i = 0
+        n = len(buf)
+        while i + 7 <= n:
+            if buf[i] != PEDAL_START or buf[i + 1] != PEDAL_TYPE:
+                i += 1
+                continue
+            body = buf[i:i + 6]
+            chk = 0
+            for b in body:
+                chk ^= b
+            if chk != buf[i + 6]:
+                i += 1
+                continue
+            self.pedals = (body[2] | (body[3] << 8), body[4] | (body[5] << 8))
+            self.pedal_packets += 1
+            i += 7
+        self._pbuf = buf[i:]
+
+    def request(self, node, cmd, payload=b"", rtr=True):
+        c = CMD[cmd] if isinstance(cmd, str) else cmd
+        want = CMD["TXSDO"] if c == CMD["RXSDO"] else c
+        self.s.reset_input_buffer()
+        self.rx = b""
+        self.s.write(frame(node, c, payload, request=rtr))
+        t_end = time.time() + self.timeout
+        while time.time() < t_end:
+            chunk = self.s.read(64)
+            if chunk:
+                self._feed(chunk)
+                self.rx += chunk
+            frames, self.rx = parse(self.rx)
+            for got_node, got_cmd, data in frames:
+                if got_node == node and got_cmd == want:
+                    return data
+        return None
+
+    def poll_pedals(self):
+        """Take whatever is buffered now; do not wait for anything."""
+        n = self.s.in_waiting
+        if n:
+            self._feed(self.s.read(n))
+        return self.pedals
 
 
 class FFBState:
@@ -126,6 +210,14 @@ def main():
                     help="0 = no update, 1 = no smoothing")
     ap.add_argument("--invert-axis", action="store_true")
     ap.add_argument("--invert-torque", action="store_true")
+    ap.add_argument("--throttle-axis", choices=sorted(AXES), default="Y",
+                    help="vJoy axis for the throttle pedal")
+    ap.add_argument("--brake-axis", choices=sorted(AXES), default="Z",
+                    help="vJoy axis for the brake pedal")
+    ap.add_argument("--invert-throttle", action="store_true")
+    ap.add_argument("--invert-brake", action="store_true")
+    ap.add_argument("--no-pedals", action="store_true",
+                    help="ignore the pedal frames from the ESP32")
     ap.add_argument("--max-bus-a", type=float, default=3.0)
     ap.add_argument("--max-iq-a", type=float, default=6.0)
     ap.add_argument("--dry-run", action="store_true",
@@ -155,10 +247,11 @@ def main():
     ffb = FFBState(a.ffb_deadzone)
     joy.ffb_register_callback(ffb.callback)
 
-    bus = Bus(a.port, a.baud, timeout=a.timeout)
+    bus = PedalBus(a.port, a.baud, timeout=a.timeout)
     bus.node = a.node
     armed = False
     smooth = 0.0
+    axis_warned = False
     try:
         if a.boot_delay > 0:
             time.sleep(a.boot_delay)
@@ -196,10 +289,16 @@ def main():
         print("centre %+.4f turns, range %.0f deg, axis %s%s, dry-run %s"
               % (centre, a.range_deg, a.axis,
                  " (inverted)" if a.invert_axis else "", a.dry_run))
+        if a.no_pedals:
+            print("pedals: off")
+        else:
+            print("pedals: throttle %s, brake %s (ESP32 GPIO4/GPIO5)"
+                  % (a.throttle_axis, a.brake_axis))
 
         t0 = time.time()
         t_print = t0
         frames = 0
+        thr_axis = brk_axis = 0
         while True:
             enc = bus.get_encoder_estimates(a.node)
             if enc is None:
@@ -211,6 +310,20 @@ def main():
                 frac = -frac
             axis = int(round(AXIS_MID + clip(frac, -1.0, 1.0) * AXIS_MID))
             joy.set_axis(AXES[a.axis], axis)
+
+            if not a.no_pedals:
+                thr_raw, brk_raw = bus.poll_pedals()
+                thr_axis = pedal_axis(thr_raw, a.invert_throttle)
+                brk_axis = pedal_axis(brk_raw, a.invert_brake)
+                try:
+                    joy.set_axis(AXES[a.throttle_axis], thr_axis)
+                    joy.set_axis(AXES[a.brake_axis], brk_axis)
+                except Exception:
+                    # pyvjoy raises when the axis is not enabled in vJoyConf.
+                    if not axis_warned:
+                        print("vJoy did not take axes %s/%s: enable them in vJoyConf"
+                              % (a.throttle_axis, a.brake_axis))
+                        axis_warned = True
 
             target = ffb.normalized()
             smooth += a.ffb_smoothing * (target - smooth)
@@ -226,8 +339,9 @@ def main():
                 iq = bus.get_iq(a.node)
                 vc = bus.get_bus_voltage_current(a.node)
                 hb = bus.heartbeat(a.node)
-                print("pos %+.4f  axis %5d  ffb %+6.3f  tq %+.3f Nm  iq %s  bus %s  %.1f Hz"
-                      % (pos, axis, smooth, torque,
+                print("pos %+.4f  axis %5d  thr %4d brk %4d  ffb %+6.3f  tq %+.3f Nm  "
+                      "iq %s  bus %s  %.1f Hz"
+                      % (pos, axis, thr_axis, brk_axis, smooth, torque,
                          "%.2f" % iq[1] if iq else "?",
                          "%.2f/%.2f" % vc if vc else "?", frames / (now - t_print)))
                 frames = 0
