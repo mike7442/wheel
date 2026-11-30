@@ -41,6 +41,8 @@ scripts/            PC tools (Python, no third-party packages)
   persist.py        read/write config words, save to flash
   snapshot.py       snapshot/restore the whole config page
 esp32/bridge/       ESP32-S3 USB<->UART bridge (PlatformIO)
+demo/               self-contained presentation build: run.bat + one .py + README,
+                    no vendor/, no PlatformIO, no toolchain (see demo/README.txt)
 snapshots/          known-good firmware binaries
 config_snapshot.json  the board's config page at the checkpoint
 board.json          PinFinder pin config export
