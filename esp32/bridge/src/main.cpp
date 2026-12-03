@@ -5,6 +5,8 @@
 //   PC link A: native USB CDC  (Serial)   -> the USB socket wired to the chip
 //   PC link B: UART0           (Serial0)  -> the CH343/CP2102 USB-UART socket
 //   Device   : UART1           (Serial1)  -> MM32, TX GPIO17 / RX GPIO16
+//              On the DevKitC-1 headers these are the pins printed 16 and 17,
+//              not the pins labelled TX/RX (those are GPIO43/44, UART0/CH343).
 //
 // Both PC sockets are bridged to UART1, so the wheel works from whichever one
 // is plugged in. Writing to the native CDC port is a no-op when no host is
@@ -20,8 +22,12 @@
 // share one wire. The frame is sent only when the MM32 link has been silent for
 // a couple of milliseconds, so it never lands inside a CANSimple reply.
 
+#ifndef EXT_UART_RX
 #define EXT_UART_RX 16
+#endif
+#ifndef EXT_UART_TX
 #define EXT_UART_TX 17
+#endif
 
 #define PEDAL_THROTTLE_PIN 4
 #define PEDAL_BRAKE_PIN    5

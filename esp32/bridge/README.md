@@ -11,6 +11,36 @@ framework, native USB CDC (`esp32s3_native_usb`).
 Both PC sockets are bridged to UART1, so it does not matter which one is
 plugged in. Writing to the native CDC port is a no-op when no host is attached.
 
+## Wiring to the MM32
+
+| ESP32-S3 | Direction | MM32 |
+|---|---|---|
+| **GPIO17** (UART1 TX) | → | **PB4** (RX) |
+| **GPIO16** (UART1 RX) | ← | **PB6** (TX) |
+| **GND** | — | **GND** |
+
+On the DevKitC-1 headers the pins are printed as plain numbers: **16** and
+**17**, right after `15`, on the side with `3V3` / `RST`.
+
+> The pins labelled `TX` / `RX` on the other edge are **GPIO43/GPIO44 (UART0)**
+> and belong to the CH343 converter socket. Wiring the MM32 there gives a live
+> bridge and a silent board.
+
+Different S3 board without 16/17 on the headers? Override the pins without
+editing the source: add two flags to `build_flags` in `platformio.ini` and
+re-upload the bridge.
+
+```ini
+build_flags =
+    -DARDUINO_USB_MODE=1
+    -DARDUINO_USB_CDC_ON_BOOT=1
+    -DEXT_UART_RX=8
+    -DEXT_UART_TX=9
+```
+
+The pin check without the MM32 is a jumper `17 <-> 16` plus
+`serial_probe.py --send ping`.
+
 ## Pedals
 
 Two potentiometers, wipers on **GPIO4** (throttle) and **GPIO5** (brake), ends

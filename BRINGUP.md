@@ -14,7 +14,7 @@
 | Прошивка | PinFinder 2.0 (ALIFE) → конфиг в flash → основная прошивка, **без пересборки под layout** |
 | Заливка | ST-LINK V2 через `tools/mm32flash.py` (у pyOCD нет алгоритма flash для MM32) |
 | Сборка | `arm-none-eabi-gcc` **14.2.1** + make + POSIX sh (Git Bash). GCC 12.2.1 не влезает: +580 Б |
-| Мост USB↔UART | ESP32-S3: TX GPIO17 → RX MM32, RX GPIO16 ← TX MM32, GND ↔ GND |
+| Мост USB↔UART | ESP32-S3: TX GPIO17 → RX MM32 (PB4), RX GPIO16 ← TX MM32 (PB6), GND ↔ GND. **На гребёнке это цифры 16 и 17, а не `TX`/`RX`** — те два пина это GPIO43/44 (UART0, CH343) |
 | Мотор | BLDC мотор-колесо, зажато в тисках (стенд) |
 | Целевой режим | **torque** (FFB), промежуточный — speed по UART |
 
